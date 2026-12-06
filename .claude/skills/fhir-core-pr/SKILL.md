@@ -128,7 +128,28 @@ e.g.:
 Other PRs add lines there all the time: `git merge upstream/master` into the branch first, then add the line (merge,
 don't rebase, once the branch is pushed — no force push).
 
-## 5. Commit and PRs
+## 5. Upstream's review requirements (since Dec 2026)
+
+Upstream has its own Claude Code setup (`CLAUDE.md`, `.claude/README.md`, from #2899), and SpotBugs runs on every PR
+(`.github/workflows/spotbugs.yml`, from #2919). Before a PR is opened, and again after code changes to an open one:
+
+- **`/pre-pr-review`** (`.claude/skills/pre-pr-review/SKILL.md`): fresh-context `fhir-core-reviewer` agents
+  (`.claude/agents/fhir-core-reviewer.md`) review the branch, you verify each finding against the code before acting
+  on it, and you fix the real ones. Ask which model the reviewers run on (Opus recommended).
+  - In our clones `origin` is the fork: use `git merge-base upstream/master HEAD` as the base, not `origin/master`.
+  - The skill and the agent type only load when the session runs in the core repo. From a session started elsewhere
+    (e.g. matchbox), give a general-purpose agent the path of `fhir-core-reviewer.md` and tell it to follow it.
+  - Agents' claims have been wrong (#2711: a "missing" patch-table row was there); open the cited line first.
+- **SpotBugs**: master is clean at the pom threshold, so any new issue fails CI. `/spotbugs-diff` (about 30–40 min,
+  in the background, in detached worktrees under the scratchpad) shows them before CI does.
+- **Public API**: before you remove or change a public member, grep kindling, fhir-ig-publisher and
+  validator-wrapper (`gh search code --repo <repo> <Symbol>` if not checked out), and hapi-fhir after asking. Also
+  grep matchbox (`MatchboxEngine extends ValidationEngine`): a new core method with the name of a matchbox one silently
+  overrides it (#2711: `getFetchCacheSize()` returned the limit in core, the number of entries in matchbox).
+- Ask before full-reactor builds (upstream `CLAUDE.md`). Building the modules a test needs in the PR's own worktree
+  with `-pl <module> -am` is fine.
+
+## 6. Commit and PRs
 
 - `git status` before each commit: stage explicitly (`git add <files>`) — a `git checkout <rev> -- <file>` stages that
   file, your edits stay unstaged.
@@ -162,16 +183,18 @@ and that the runner passes with the core PR. Both bodies end with the Claude Cod
 
 Write plainly: facts, what was run, no marketing.
 
-## 6. Addressing a review
+## 7. Addressing a review
 
 1. Read all comments: `gh pr view <nr> --repo hapifhir/org.hl7.fhir.core --comments` and the inline ones with
    `gh api repos/hapifhir/org.hl7.fhir.core/pulls/<nr>/comments`. Also check his comments on the other open PRs — the
    same remark (e.g. "tests have to move to fhir-test-cases") often applies to all of them.
 2. Work in the existing worktree of the branch (`git worktree list`), add commits, merge `upstream/master` if needed.
+   Grahame sometimes pushes to the branch himself (merges, "fix up base"): merge, never rebase, so his commits stay.
+   Run `/pre-pr-review` (section 5) before you push the changes.
 3. Update the PR description so it describes the current state (not a history of the review).
 4. Reply with one comment that answers each point by its number: what changed, or why not. Admit when he was right.
 
-## 7. Patches from matchbox
+## 8. Patches from matchbox
 
 matchbox (`ahdis/matchbox`, cloned as `../matchbox`) uses patched copies of core classes. The patches are marked
 `matchbox patch` in the code and listed in the table of its `udpatecoreversion.md`. A patch that fixes a core bug,
@@ -184,7 +207,7 @@ rather than adding behaviour only matchbox needs, should go upstream as a PR mad
 - When matchbox moves to the core release with the fix, the core upgrade drops the patch and its row in
   `udpatecoreversion.md` (see that file).
 
-## 8. CI and after the merge
+## 9. CI and after the merge
 
 - **Core PR CI fails on the new tests until fhir-test-cases is released.** CI uses the released test-cases jar
   (`validator_test_case_version`), not your test-cases PR, so the new cases show up as `unable to find resource …` or
@@ -195,3 +218,9 @@ rather than adding behaviour only matchbox needs, should go upstream as a PR mad
   failed once the publisher moved to core 7.0.5. Grahame disabled it (publisher#1455), and publisher#1457 re-enabled it.
   When a core fix changes behaviour that a publisher PR worked around, update the publisher test in the same go, or
   note in both PRs which test has to change when the publisher takes the new core version.
+- **An `assert` in production code runs in every module's test suite** (surefire enables assertions): #2711's
+  `assert hasConsistentModelContext(...)` failed 14 tests in standalone and validation that the PR didn't touch,
+  because generated code (`fml`, `testing`) didn't carry the model context until #2799. Run the suites of the modules
+  that use the asserted code, not only the module you changed.
+- `mvn -o` fails with "surefire-junit-platform … has not been downloaded" in a fresh worktree after a surefire
+  update: run that first test once without `-o`.
