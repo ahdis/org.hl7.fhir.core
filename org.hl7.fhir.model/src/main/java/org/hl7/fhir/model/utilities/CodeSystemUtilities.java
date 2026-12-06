@@ -34,6 +34,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.hl7.fhir.exceptions.FHIRException;
 import org.hl7.fhir.exceptions.FHIRFormatError;
 import org.hl7.fhir.model.Base;
+import org.hl7.fhir.utilities.UserDataNames;
 import org.hl7.fhir.model.extensions.ExtensionDefinitions;
 import org.hl7.fhir.model.extensions.ExtensionUtilities;
 import org.hl7.fhir.model.core.*;
@@ -43,6 +44,7 @@ import org.hl7.fhir.utilities.*;
 import org.hl7.fhir.utilities.regex.RegexTimeout;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.util.*;
 import java.util.concurrent.TimeoutException;
 
@@ -120,6 +122,7 @@ public class CodeSystemUtilities extends TerminologyUtilities {
   }
 
   public static final String USER_DATA_CROSS_LINK = "cs.utils.cross.link";
+  public static final String USER_DATA_CROSS_LINKED = "cs.utils.cross.linked"; // on a CodeSystem: its concepts have been cross-linked (see crossLinkCodeSystem)
 
   /**
    * Walks the concepts of a code system for rendering, re-arranging the top level concepts under the
@@ -202,10 +205,8 @@ public class CodeSystemUtilities extends TerminologyUtilities {
   }
 
 
-  private static final String NOT_SELECTABLE_URI = "http://hl7.org/fhir/concept-properties#notSelectable";
-
-  /** the codes that are recognised as the notSelectable property when the code system doesn't say otherwise */
-  private static final Set<String> NOT_SELECTABLE_CODES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList("notSelectable", "abstract", "not-selectable")));
+  /** The prefix of the uris of the standard concept properties (http://hl7.org/fhir/concept-properties) */
+  public static final String CONCEPT_PROPERTIES = "http://hl7.org/fhir/concept-properties#";
 
   /**
    * Whether the concept is not selectable (aka abstract): it has a boolean property with the value true
@@ -224,21 +225,63 @@ public class CodeSystemUtilities extends TerminologyUtilities {
   }
 
   /**
-   * Whether a concept property code is the code system's code for the standard notSelectable property.
-   * A property declared with the standard uri counts whatever code it was given. A property declared
-   * with a different uri is a different property, and doesn't count, whatever its code. Otherwise
-   * (not declared, or declared with no uri) notSelectable, abstract and not-selectable are recognised
-   * by the code alone
+   * Whether a concept property code is the code system's code for the standard notSelectable property
+   * (or its aliases abstract and not-selectable): see isStandardProperty
    */
   private static boolean isNotSelectableProperty(@Nonnull CodeSystem cs, String code) {
+    return isStandardProperty(cs, code, "notSelectable", "abstract", "not-selectable");
+  }
+
+  /**
+   * The concept's notSelectable property, by whatever code the code system gives it, or null if it
+   * doesn't have one
+   */
+  public static ConceptPropertyComponent getNotSelectableProperty(@Nonnull CodeSystem cs, @Nonnull ConceptDefinitionComponent def) {
+    for (ConceptPropertyComponent p : def.getPropertyList()) {
+      if (isNotSelectableProperty(cs, p.getCode())) {
+        return p;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Whether a concept property code is the code system's code for one of the standard concept
+   * properties (http://hl7.org/fhir/concept-properties#[name]). A property declared with the
+   * standard uri counts whatever code it was given. A property declared with a different uri is a
+   * different property, and doesn't count, whatever its code. Otherwise (not declared, or declared
+   * with no uri) the standard code, and any aliases, are recognised by the code alone
+   */
+  public static boolean isStandardProperty(@Nonnull CodeSystem cs, String code, @Nonnull String name, String... aliases) {
     if (code == null) {
       return false;
     }
     PropertyComponent pc = cs.getProperty(code);
     if (pc != null && pc.hasUri()) {
-      return NOT_SELECTABLE_URI.equals(pc.getUri());
+      return (CONCEPT_PROPERTIES + name).equals(pc.getUri());
     }
-    return NOT_SELECTABLE_CODES.contains(code);
+    if (name.equals(code)) {
+      return true;
+    }
+    for (String a : aliases) {
+      if (a.equals(code)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Whether the code system declares the code of a standard concept property for a property of its
+   * own (with a different uri). A filter on that code is then a filter on the code system's property
+   */
+  public static boolean redefinesStandardProperty(@Nonnull CodeSystem cs, @Nonnull String name) {
+    PropertyComponent pc = cs.getProperty(name);
+    return pc != null && pc.hasUri() && !(CONCEPT_PROPERTIES + name).equals(pc.getUri());
+  }
+
+  private static String primitiveValue(ConceptPropertyComponent p) {
+    return p.hasValue() && p.getValue().isPrimitive() ? p.getValue().primitiveValue() : null;
   }
 
   public static boolean isNotSelectable(@Nonnull CodeSystem cs, @Nonnull String code) {
@@ -363,40 +406,55 @@ public class CodeSystemUtilities extends TerminologyUtilities {
     defineCodeSystemProperty(cs, "child", "The concept identified in this property is a child of the concept on which it is a property. The property type will be 'code'. The meaning of parent/child relationships is defined by the hierarchyMeaning attribute", PropertyType.CODE);
   }
 
+  /**
+   * Whether the concept is deprecated - its use is discouraged, though it is still valid: its status
+   * property is deprecated (unless ignoreStatus), its deprecationDate (or the older deprecated
+   * property, which means the same thing) has passed, the legacy boolean deprecated property is true,
+   * or its standards-status is deprecated. A retired concept is inactive, not deprecated. All of
+   * these are looked at: the order of the concept's properties makes no difference
+   */
   public static boolean isDeprecated(@Nonnull CodeSystem cs, @Nonnull ConceptDefinitionComponent def, boolean ignoreStatus)  {
     try {
       for (ConceptPropertyComponent p : def.getPropertyList()) {
-        if (!ignoreStatus) {
-          if ("status".equals(p.getCode()) && p.hasValue() && p.hasValueCodeType() && "deprecated".equals(p.getValueCodeType().getCode()))
-            return true;
+        if (!ignoreStatus && isStandardProperty(cs, p.getCode(), "status") && "deprecated".equals(primitiveValue(p))) {
+          return true;
         }
-        // this, though status should also be set
-        if ("deprecationDate".equals(p.getCode()) && p.hasValue() && p.getValue() instanceof DateTimeType) 
-          return ((DateTimeType) p.getValue()).before(new DateTimeType(Calendar.getInstance()));
-        // legacy  
-        if ("deprecated".equals(p.getCode()) && p.hasValue() && p.getValue() instanceof BooleanType) 
-          return ((BooleanType) p.getValue()).getValue();
+        if (isStandardProperty(cs, p.getCode(), "deprecationDate") || isStandardProperty(cs, p.getCode(), "deprecated")) {
+          DataType v = p.getValue();
+          if (v instanceof DateTimeType && ((DateTimeType) v).getValue() != null && ((DateTimeType) v).before(new DateTimeType(Calendar.getInstance()))) {
+            return true;
+          }
+          if (v instanceof BooleanType && Boolean.TRUE.equals(((BooleanType) v).getValue())) { // legacy
+            return true;
+          }
+        }
       }
-      StandardsStatus ss = ExtensionUtilities.getStandardsStatus(def);
-      if (ss == StandardsStatus.DEPRECATED) {
-        return true;
-      }
-      return false;
+      return ExtensionUtilities.getStandardsStatus(def) == StandardsStatus.DEPRECATED;
     } catch (FHIRException e) {
       return false;
     }
   }
 
+  /**
+   * Whether the concept is inactive: its inactive property is true, its status property is inactive
+   * or retired (unless ignoreStatus), or its standards-status is withdrawn. All of these are looked
+   * at: the order of the concept's properties makes no difference
+   */
   public static boolean isInactive(@Nonnull CodeSystem cs, @Nonnull ConceptDefinitionComponent def, boolean ignoreStatus)  {
     try {
+      if (ExtensionUtilities.getStandardsStatus(def) == StandardsStatus.WITHDRAWN) {
+        return true;
+      }
       for (ConceptPropertyComponent p : def.getPropertyList()) {
-        if (!ignoreStatus) {
-          if ("status".equals(p.getCode()) && p.hasValue() && p.hasValueCodeType() && "inactive".equals(p.getValueCodeType().getCode()))
-            return true;
+        if (isStandardProperty(cs, p.getCode(), "inactive") && (p.getValue() instanceof BooleanType || p.getValue() instanceof CodeType) && "true".equals(primitiveValue(p))) {
+          return true;
         }
-        // legacy  
-        if ("inactive".equals(p.getCode()) && p.hasValue() && p.getValue() instanceof BooleanType) 
-          return ((BooleanType) p.getValue()).getValue();
+        if (!ignoreStatus && isStandardProperty(cs, p.getCode(), "status")) {
+          String status = primitiveValue(p);
+          if ("inactive".equals(status) || "retired".equals(status)) {
+            return true;
+          }
+        }
       }
       return false;
     } catch (FHIRException e) {
@@ -416,23 +474,7 @@ public class CodeSystemUtilities extends TerminologyUtilities {
   }
   
   public static boolean isInactive(@Nonnull CodeSystem cs, @Nonnull ConceptDefinitionComponent def) throws FHIRException {
-    StandardsStatus ss = ExtensionUtilities.getStandardsStatus(def);
-    if (ss == StandardsStatus.WITHDRAWN) {
-      return true;
-    }
-    for (ConceptPropertyComponent p : def.getPropertyList()) {
-      if ("status".equals(p.getCode()) && p.hasValueStringType()) {
-        return Utilities.existsInList(p.getValueStringType().primitiveValue(), "inactive", "retired");
-      }
-      if ("inactive".equals(p.getCode()) && p.hasValueBooleanType()) {
-        return p.getValueBooleanType().getValue();
-      }
-      if ("inactive".equals(p.getCode()) && p.hasValueCodeType()) {
-        String code = p.getValueCodeType().primitiveValue();
-        return "true".equals(code);
-      }
-    }
-    return false;
+    return isInactive(cs, def, false);
   }
   
   public static boolean isInactive(@Nonnull CodeSystem cs, @Nonnull String code) throws FHIRException {
@@ -522,7 +564,7 @@ public class CodeSystemUtilities extends TerminologyUtilities {
   }
 
 
-  public static List<ConceptDefinitionComponent> findCodeWithParents(@Nonnull List<ConceptDefinitionComponent> parents, @Nonnull List<ConceptDefinitionComponent> list, @Nonnull String code) {
+  public static @Nullable List<ConceptDefinitionComponent> findCodeWithParents(List<ConceptDefinitionComponent> parents, @Nonnull List<ConceptDefinitionComponent> list, @Nonnull String code) {
     for (ConceptDefinitionComponent c : list) {
       if (c.hasCode() && c.getCode().equals(code)) {
         return addToList(parents, c);
@@ -543,7 +585,7 @@ public class CodeSystemUtilities extends TerminologyUtilities {
     return res;
   }
 
-  public static ConceptDefinitionComponent findCodeOrAltCode(@Nonnull List<ConceptDefinitionComponent> list, @Nonnull String code, @Nonnull String use) {
+  public static ConceptDefinitionComponent findCodeOrAltCode(@Nonnull List<ConceptDefinitionComponent> list, @Nonnull String code) {
     for (ConceptDefinitionComponent c : list) {
       if (c.hasCode() && c.getCode().equals(code))
         return c;
@@ -552,7 +594,7 @@ public class CodeSystemUtilities extends TerminologyUtilities {
           return c;
         }
       }
-      ConceptDefinitionComponent s = findCodeOrAltCode(c.getConceptList(), code, use);
+      ConceptDefinitionComponent s = findCodeOrAltCode(c.getConceptList(), code);
       if (s != null)
         return s;
     }
@@ -711,10 +753,22 @@ public class CodeSystemUtilities extends TerminologyUtilities {
     return null;
   }
 
+  /**
+   * Build the child lists (USER_DATA_CROSS_LINK) from the #parent property. This is done once per code system:
+   * later calls do nothing. Thread safe: done under a lock on the code system, so that two threads can't build
+   * the lists at the same time (but readers of the lists don't lock - a code system must be cross-linked before
+   * it is published to other threads, see CanonicalResourceProxy.getResource())
+   */
   public static void crossLinkCodeSystem(@Nonnull CodeSystem cs) {
-    String parent = getPropertyByUrl(cs, "http://hl7.org/fhir/concept-properties#parent");
-    if ((parent != null)) {
-      crossLinkConcepts(cs.getConceptList(), cs.getConceptList(), parent);
+    synchronized (cs) {
+      if (cs.hasUserData(USER_DATA_CROSS_LINKED)) {
+        return;
+      }
+      String parent = getPropertyByUrl(cs, "http://hl7.org/fhir/concept-properties#parent");
+      if ((parent != null)) {
+        crossLinkConcepts(cs.getConceptList(), cs.getConceptList(), parent);
+      }
+      cs.setUserData(USER_DATA_CROSS_LINKED, true);
     }
   }
 
@@ -928,6 +982,7 @@ public class CodeSystemUtilities extends TerminologyUtilities {
     // the copy shares the original's user data, so its cross-links still lead to the original
     // concepts, which have none of the supplement content - link the copy's own concepts instead
     clearCrossLinks(ret.getConceptList());
+    ret.clearUserData(USER_DATA_CROSS_LINKED); // copied from cs with the rest of its user data
     crossLinkCodeSystem(ret);
     return ret;
   }
@@ -949,6 +1004,20 @@ public class CodeSystemUtilities extends TerminologyUtilities {
     }
   }
 
+  // a designation with no language of its own is in its code system's language - for a supplement, the
+  // supplement's language, not the base code system's. If the supplement doesn't have one, the designation's
+  // language is unknown, and it is marked so that it doesn't get the base code system's language either
+  private static ConceptDefinitionDesignationComponent supplementDesignation(CodeSystem supplement, ConceptDefinitionDesignationComponent d) {
+    if (!d.hasLanguage()) {
+      if (supplement.hasLanguage()) {
+        d.setLanguage(supplement.getLanguage());
+      } else {
+        d.setUserData(UserDataNames.tx_designation_no_language, true);
+      }
+    }
+    return d;
+  }
+
   private static void mergeSupplements(CodeSystem ret, ConceptDefinitionComponent fdef, List<CodeSystem> supplements, List<Map<String, ConceptDefinitionComponent>> supplementIndexes) {
     for (int i = 0; i < supplements.size(); i++) {
       CodeSystem cs = supplements.get(i);
@@ -963,7 +1032,7 @@ public class CodeSystemUtilities extends TerminologyUtilities {
           fdef.addDesignation().setLanguage(cs.getLanguage()).setValue(def.getDisplay());
         }
         for (ConceptDefinitionDesignationComponent d : def.getDesignationList()) {
-          fdef.addDesignation(d.copy(EnumSet.of(Base.CopyObjectOptions.USER_DATA)));
+          fdef.addDesignation(supplementDesignation(cs, d.copy(EnumSet.of(Base.CopyObjectOptions.USER_DATA))));
         }
         for (ConceptPropertyComponent p : def.getPropertyList()) {
           PropertyComponent pd = CodeSystemUtilities.getPropertyDefinition(cs, p);
@@ -1114,17 +1183,37 @@ public class CodeSystemUtilities extends TerminologyUtilities {
     return false;
   }
 
+  /**
+   * The concept's status. A standards-status of deprecated or withdrawn, or else its status property.
+   * If it has neither, what its other properties say: retired, inactive or deprecated (if more than
+   * one, the later stage). Failing that, any other standards-status it has (trial-use, normative...).
+   * null if nothing says what its status is
+   */
   public static String getStatus(@Nonnull CodeSystem cs, @Nonnull ConceptDefinitionComponent cc) {
     StandardsStatus ss = ExtensionUtilities.getStandardsStatus(cc);
     if (ss == StandardsStatus.DEPRECATED || ss == StandardsStatus.WITHDRAWN) {
       return ss.toCode();
     }
-    DataType v = getProperty(cs, cc, "status");
-    if (v == null || !v.isPrimitive()) {
-      return null;
-    } else {
-      return v.primitiveValue();
+    for (ConceptPropertyComponent p : cc.getPropertyList()) {
+      if (isStandardProperty(cs, p.getCode(), "status")) {
+        String v = primitiveValue(p);
+        if (!Utilities.noString(v)) {
+          return v;
+        }
+      }
     }
+    for (ConceptPropertyComponent p : cc.getPropertyList()) {
+      if ("retired".equals(p.getCode()) && "true".equals(primitiveValue(p))) { // legacy: not a standard property
+        return "retired";
+      }
+    }
+    if (isInactive(cs, cc, true)) {
+      return "inactive";
+    }
+    if (isDeprecated(cs, cc, true)) {
+      return "deprecated";
+    }
+    return ss == null ? null : ss.toCode();
   }
 
   /**
@@ -1173,6 +1262,10 @@ public class CodeSystemUtilities extends TerminologyUtilities {
    * @return
    */
   public static PropertyComponent getPropertyDefinition(@Nonnull CodeSystem cs, @Nonnull String property) {
+    if (redefinesStandardProperty(cs, property)) {
+      // the code system's own property with this code, not whatever it calls the standard one
+      return cs.getProperty(property);
+    }
     String uri = getStandardPropertyUri(property);
     if (uri != null) {
       for (PropertyComponent cp : cs.getPropertyList()) {

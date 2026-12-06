@@ -70,6 +70,22 @@
     "content" : "complete"
   },
   {
+    "uri" : "http://hl7.dk/fhir/core/CodeSystem/icd10-da",
+    "version" : [{
+      "value" : "2026-06-16",
+      "isDefault" : true
+    }],
+    "content" : "supplement"
+  },
+  {
+    "uri" : "http://hl7.dk/fhir/core/CodeSystem/icpc2E-DK",
+    "version" : [{
+      "value" : "4.4.20260629",
+      "isDefault" : true
+    }],
+    "content" : "supplement"
+  },
+  {
     "uri" : "http://hl7.org/fhir/account-aggregate",
     "version" : [{
       "value" : "5.0.0",
@@ -3151,6 +3167,14 @@
     "content" : "complete"
   },
   {
+    "uri" : "http://hl7.org/fhir/sid/icpc-2",
+    "version" : [{
+      "value" : "7.0",
+      "isDefault" : true
+    }],
+    "content" : "complete"
+  },
+  {
     "uri" : "http://hl7.org/fhir/sid/mvx",
     "version" : [{
       "value" : "20201030",
@@ -3161,7 +3185,7 @@
   {
     "uri" : "http://hl7.org/fhir/sid/ndc",
     "version" : [{
-      "value" : "2021-11-01",
+      "value" : "20261117",
       "isDefault" : true
     }],
     "content" : "complete"
@@ -3498,6 +3522,14 @@
     "content" : "complete"
   },
   {
+    "uri" : "http://hl7.org/fhir/test/CodeSystem/glp-base-da",
+    "version" : [{
+      "value" : "1.0.0",
+      "isDefault" : true
+    }],
+    "content" : "supplement"
+  },
+  {
     "uri" : "http://hl7.org/fhir/testscript-scope-conformance-codes",
     "version" : [{
       "value" : "5.0.0",
@@ -3596,7 +3628,7 @@
   {
     "uri" : "http://hl7.org/fhir/us/core/CodeSystem/careplan-category",
     "version" : [{
-      "value" : "9.0.0",
+      "value" : "10.0.0-ballot",
       "isDefault" : true
     }],
     "content" : "complete"
@@ -3604,7 +3636,7 @@
   {
     "uri" : "http://hl7.org/fhir/us/core/CodeSystem/condition-category",
     "version" : [{
-      "value" : "9.0.0",
+      "value" : "10.0.0-ballot",
       "isDefault" : true
     }],
     "content" : "complete"
@@ -3612,7 +3644,7 @@
   {
     "uri" : "http://hl7.org/fhir/us/core/CodeSystem/us-core-category",
     "version" : [{
-      "value" : "9.0.0",
+      "value" : "10.0.0-ballot",
       "isDefault" : true
     }],
     "content" : "complete"
@@ -3620,7 +3652,7 @@
   {
     "uri" : "http://hl7.org/fhir/us/core/CodeSystem/us-core-documentreference-category",
     "version" : [{
-      "value" : "9.0.0",
+      "value" : "10.0.0-ballot",
       "isDefault" : true
     }],
     "content" : "complete"
@@ -3843,7 +3875,7 @@
   {
     "uri" : "http://nucc.org/provider-taxonomy",
     "version" : [{
-      "value" : "22.1",
+      "value" : "26.1",
       "isDefault" : true
     }],
     "content" : "complete"
@@ -3869,16 +3901,16 @@
       "value" : "http://snomed.info/sct/11000146104/version/20260930"
     },
     {
-      "value" : "http://snomed.info/sct/83821000000107/version/20230412"
-    },
-    {
-      "value" : "http://snomed.info/sct/731000124108/version/20230301"
-    },
-    {
-      "value" : "http://snomed.info/sct/731000124108/version/20250901"
+      "value" : "http://snomed.info/sct/83821000000107/version/20261021"
     },
     {
       "value" : "http://snomed.info/sct/731000124108/version/20240301"
+    },
+    {
+      "value" : "http://snomed.info/sct/731000124108/version/20260901"
+    },
+    {
+      "value" : "http://snomed.info/sct/731000124108/version/20250901"
     },
     {
       "value" : "http://snomed.info/sct/11010000107/version/20261021"
@@ -11427,7 +11459,7 @@
   {
     "uri" : "http://www.nlm.nih.gov/research/umls/rxnorm",
     "version" : [{
-      "value" : "??",
+      "value" : "RXNORM-2026-11-24",
       "isDefault" : true
     }],
     "content" : "complete"
